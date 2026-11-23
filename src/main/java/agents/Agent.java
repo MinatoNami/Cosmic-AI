@@ -989,6 +989,15 @@ public class Agent implements Runnable {
      * is usually where it is stuck; if that does not help, the population logs it back in.
      */
     private void watchForStalling() {
+        // A ride paid for is time spent getting somewhere, not time spent stuck: the clock
+        // stands still until it is over. Two boats to the Thieves' Hideout are seventeen
+        // minutes each, and Agent2 was being made to rethink - its errand dropped - halfway
+        // across, then logged back in for it. Paused rather than reset, so an agent that was
+        // already stuck before it boarded is still caught soon after it gets off.
+        if (inTransit()) {
+            lastProgressAt++;
+            return;
+        }
         int stalled = steps - lastProgressAt;
         if (stalled >= RETHINK_AFTER && !rethought) {
             log.warn("{} has made no progress in {} minutes in map {} - rethinking", mind.name(),

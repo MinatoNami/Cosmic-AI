@@ -2563,11 +2563,23 @@ class ReflexPolicyTest {
     @Test
     void goesBackToTheInstructorWhenTheDoorWillNotOpen() {
         aClericToldAboutTheClone();
-        mind.saw("npc:" + ThirdJob.DOOR, "does_not_answer", "true", 14);
+        mind.saw("npc:" + ThirdJob.DOOR, ReflexPolicy.DOOR_SILENT_IN, ThirdJob.doorFor(230), 14);
         ReflexPolicy policy = new ReflexPolicy(new Random(1), Disposition.WANDERER);
         policy.decide(mind, world, 15);
 
         assertEquals("east00", doorTaken(policy));
+    }
+
+    /** Silence at a Warrior's door, or the word of others, is not the Cleric's door shut. */
+    @Test
+    void keepsGoingToTheDoorWhenOnlySomebodyElsesWasSilent() {
+        aClericToldAboutTheClone();
+        mind.hear("npc:" + ThirdJob.DOOR, "does_not_answer", "true", 14);
+        mind.saw("npc:" + ThirdJob.DOOR, ReflexPolicy.DOOR_SILENT_IN, ThirdJob.doorFor(110), 14);
+        ReflexPolicy policy = new ReflexPolicy(new Random(1), Disposition.WANDERER);
+        policy.decide(mind, world, 15);
+
+        assertEquals("west00", doorTaken(policy), "on to the Forest of Evil II");
     }
 
     /** Once the necklace has gone to the chief, the clone is behind it, and not gone back to. */
@@ -2666,5 +2678,41 @@ class ReflexPolicyTest {
         policy.decide(mind, world, 11);
 
         assertNull(policy.errandMap());
+    }
+
+    @Test
+    void anotherDoorsSilenceDoesNotShutYourOwn() {
+        mind.take(new Observation.MapEntered(1, 10000, 0));
+        String thiefDoor = ThirdJob.doorFor(420);
+        String warriorDoor = ThirdJob.doorFor(110);
+        String door = "npc:" + ThirdJob.DOOR;
+        // What Agent2 had: the door told of, and found silent, in a Warrior's Ant Tunnel Park.
+        mind.hear(door, "does_not_answer", "true", 5);
+        mind.saw(door, ReflexPolicy.DOOR_SILENT_IN, warriorDoor, 6);
+        assertFalse(ReflexPolicy.doorSilentSince(mind, thiefDoor, 1),
+                "silence at somebody else's door says nothing about a Bandit's");
+        assertFalse(ReflexPolicy.doesNotAnswer(mind).contains(door),
+                "and is no reason to stop greeting the door at all");
+
+        mind.saw(door, ReflexPolicy.DOOR_SILENT_IN, thiefDoor, 7);
+        assertTrue(ReflexPolicy.doorSilentSince(mind, thiefDoor, 1),
+                "found silent at its own door, by itself, it goes back to its instructor");
+        assertFalse(ReflexPolicy.doorSilentSince(mind, thiefDoor, 7),
+                "but not over a silence from before the instructor last spoke");
+    }
+
+    @Test
+    void aDoorSaidToBeSilentIsNotTakenOnTrust() {
+        mind.take(new Observation.MapEntered(1, 10000, 0));
+        String thiefDoor = ThirdJob.doorFor(420);
+        mind.hear("npc:" + ThirdJob.DOOR, ReflexPolicy.DOOR_SILENT_IN, thiefDoor, 5);
+        assertFalse(ReflexPolicy.doorSilentSince(mind, thiefDoor, 1));
+    }
+
+    @Test
+    void otherSilentPeopleAreStillLeftAlone() {
+        mind.take(new Observation.MapEntered(1, 10000, 0));
+        mind.saw("npc:9000", "does_not_answer", "true", 5);
+        assertTrue(ReflexPolicy.doesNotAnswer(mind).contains("npc:9000"));
     }
 }

@@ -149,6 +149,20 @@ public class ReflexPolicy implements Policy {
      */
     private final Map<Integer, Integer> greetingSentAt = new HashMap<>();
     private final Map<Integer, Integer> silences = new HashMap<>();
+    /** Where each greeting still waiting for an answer was made. */
+    private final Map<Integer, Integer> greetingMapOf = new HashMap<>();
+
+    /**
+     * The Door of Dimension's silence, kept with the map it was found silent in.
+     *
+     * <p>One NPC id stands in five maps, one door per job family, and each opens only for its
+     * own family. A Warrior's door says nothing to a Thief, which is right; written down as
+     * "does not answer", gossiped and inherited, it told every agent that every door was shut.
+     * Agent2, a Bandit with the test set, went back to its instructor thirteen times and never
+     * once reached the clone. So this is only ever first-hand, never told or passed on, and
+     * only counts in the map of the agent's own door.
+     */
+    static final String DOOR_SILENT_IN = "door_silent_in";
 
     /** Decisions to wait for a dialogue window before calling a greeting unanswered. */
     private static final int ANSWER_WITHIN = 15;
@@ -1616,6 +1630,9 @@ public class ReflexPolicy implements Policy {
                 who.add(belief.subject());
             }
         }
+        // Whatever was said or inherited about the Door of Dimension was about somebody
+        // else's door: see DOOR_SILENT_IN.
+        who.remove("npc:" + ThirdJob.DOOR);
         return who;
     }
 
@@ -1647,10 +1664,17 @@ public class ReflexPolicy implements Policy {
             String who = "npc:" + greeting.getKey();
             if (heard.contains(who)) {
                 silences.remove(greeting.getKey());
+                greetingMapOf.remove(greeting.getKey());
                 sent.remove();
             } else if (decisionsMade - greeting.getValue() > ANSWER_WITHIN) {
                 sent.remove();
-                if (silences.merge(greeting.getKey(), 1, Integer::sum) >= SILENT_AFTER) {
+                Integer greetedIn = greetingMapOf.remove(greeting.getKey());
+                if (greeting.getKey() == ThirdJob.DOOR) {
+                    // Once is enough here: it answers its own family at once or not at all.
+                    if (greetedIn != null && greetedIn > 0) {
+                        mind.saw(who, DOOR_SILENT_IN, KnownWorld.mapRef(greetedIn), tick);
+                    }
+                } else if (silences.merge(greeting.getKey(), 1, Integer::sum) >= SILENT_AFTER) {
                     mind.saw(who, "does_not_answer", "true", tick);
                 }
             }
@@ -1812,6 +1836,7 @@ public class ReflexPolicy implements Policy {
                         }
                         greetedAt.put(npc.typeId(), decisionsMade);
                         greetingSentAt.putIfAbsent(npc.typeId(), decisionsMade);
+                        greetingMapOf.putIfAbsent(npc.typeId(), lastMapId);
                         spokeToSomeone();
                         arrived();
                     }));
@@ -4604,7 +4629,7 @@ public class ReflexPolicy implements Policy {
         // The door opens only for somebody the instructor has set the test, and says nothing
         // either way. Found silent since the instructor last spoke, it is the instructor to see
         // again, who sets the test or says what is missing.
-        if (instructorsRoom.isPresent() && silentSince(mind, "npc:" + ThirdJob.DOOR, heardAt)) {
+        if (instructorsRoom.isPresent() && doorSilentSince(mind, door, heardAt)) {
             return goForThirdJob(mind, here, instructorsRoom.get(), npcIdIn(instructor), DOOR_SHUT_WHY);
         }
         return goForThirdJob(mind, here, door, ThirdJob.DOOR, CLONE_WHY);
@@ -4617,10 +4642,16 @@ public class ReflexPolicy implements Policy {
                 .anyMatch(b -> b.predicate().equals("earned") && b.object().equals(item));
     }
 
-    /** Whether this NPC has been found not to answer since the given tick. */
-    private static boolean silentSince(Mind mind, String npc, long since) {
-        return mind.semantic().about(npc).stream()
-                .anyMatch(b -> b.predicate().equals("does_not_answer") && b.lastSeen() > since);
+    /**
+     * Whether this agent has itself found its own Door of Dimension silent, in that door's
+     * map, since the given tick. Nobody else's word for it counts, and nor does any other door.
+     */
+    static boolean doorSilentSince(Mind mind, String doorMap, long since) {
+        return mind.semantic().about("npc:" + ThirdJob.DOOR).stream()
+                .anyMatch(b -> b.predicate().equals(DOOR_SILENT_IN)
+                        && b.object().equals(doorMap)
+                        && b.provenance() == Belief.Provenance.FIRST_HAND
+                        && b.lastSeen() > since);
     }
 
     /** Whether an instruction heard at a tick has been carried out since. */
