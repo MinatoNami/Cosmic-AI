@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * What an agent has concluded, as triples with evidence attached.
@@ -52,13 +52,18 @@ public class SemanticMemory {
             "waiting_on");
 
     /**
-     * Copy-on-write, because a mind is read from more threads than the one that writes it:
-     * the dialogue reader, the saver, the status page. A plain list read while the agent was
-     * adding to it threw ConcurrentModificationException in the reader - once inside an
-     * agent's own step, which ended it. Writes are a few per tick against sixteen thousand
-     * beliefs, so copying on each costs little; every reader now iterates a snapshot.
+     * Safe to read from more threads than the one that writes it: the dialogue reader, the
+     * saver, the status page. A plain list read while the agent was adding to it threw
+     * ConcurrentModificationException in the reader - once inside an agent's own step, which
+     * ended it.
+     *
+     * <p>It was copy-on-write, chosen when a mind held sixteen thousand beliefs. They hold a
+     * million now, and every add and every revision copied all of them: eight megabytes a
+     * write, several writes a tick, four agents. Waking up was worse - a saved mind put back
+     * one belief at a time copied the whole list a million times over, and four agents took
+     * half an hour to come back into the world. See {@link BeliefLog}.
      */
-    private final List<Belief> beliefs = new CopyOnWriteArrayList<>();
+    private final BeliefLog beliefs = new BeliefLog();
 
     /**
      * Where to find things without reading everything. Agents in their forties hold 110 to
@@ -222,14 +227,14 @@ public class SemanticMemory {
         if (held != null && held.version() == now) {
             return held.beliefs();
         }
-        List<Belief> fresh = beliefs.stream().filter(Belief::isLive).toList();
+        List<Belief> fresh = beliefs.snapshot().stream().filter(Belief::isLive).toList();
         live = new Live(now, fresh);
         return fresh;
     }
 
     /** Including invalidated ones, which is what a replay wants. */
     public List<Belief> all() {
-        return List.copyOf(beliefs);
+        return beliefs.snapshot();
     }
 
     public Optional<Belief> byId(long id) {
@@ -261,5 +266,66 @@ public class SemanticMemory {
 
     public int size() {
         return beliefs.size();
+    }
+
+    /**
+     * Beliefs by id: appended at the end, revised in place, read from any thread.
+     *
+     * <p>Only the writer - which holds the memory's lock - ever changes it. Growing copies
+     * into a new array twice the size, so an append costs nothing most of the time; a
+     * revision writes one slot. The size is published last, so a reader that sees it also
+     * sees every belief up to it. A reader iterating while the writer revises may see a
+     * belief from just before or just after the revision, never a missing or torn one.
+     */
+    private static final class BeliefLog {
+        private volatile AtomicReferenceArray<Belief> slots = new AtomicReferenceArray<>(1024);
+        private volatile int size;
+
+        int size() {
+            return size;
+        }
+
+        Belief get(int index) {
+            int n = size;
+            if (index < 0 || index >= n) {
+                throw new IndexOutOfBoundsException("Belief " + index + " of " + n);
+            }
+            return slots.get(index);
+        }
+
+        /** Writer only. */
+        void add(Belief belief) {
+            int n = size;
+            AtomicReferenceArray<Belief> held = slots;
+            if (n == held.length()) {
+                AtomicReferenceArray<Belief> grown = new AtomicReferenceArray<>(held.length() * 2);
+                for (int i = 0; i < n; i++) {
+                    grown.lazySet(i, held.get(i));
+                }
+                slots = grown;
+                held = grown;
+            }
+            held.set(n, belief);
+            size = n + 1;
+        }
+
+        /** Writer only. */
+        void set(int index, Belief belief) {
+            if (index < 0 || index >= size) {
+                throw new IndexOutOfBoundsException("Belief " + index + " of " + size);
+            }
+            slots.set(index, belief);
+        }
+
+        /** Every belief as of now, in id order, as a list nobody else holds. */
+        List<Belief> snapshot() {
+            int n = size;
+            AtomicReferenceArray<Belief> held = slots;
+            List<Belief> copy = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                copy.add(held.get(i));
+            }
+            return copy;
+        }
     }
 }

@@ -165,4 +165,69 @@ class SemanticMemoryTest {
         assertEquals(memory.liveBeliefs().size(), memory.liveBeliefs().stream()
                 .map(b -> b.subject() + "|" + b.predicate() + "|" + b.object()).distinct().count());
     }
+
+    /** A million beliefs put back used to copy the whole list each time; it took half an hour. */
+    @Test
+    void aBigMindIsPutBackQuicklyAndInOrder() {
+        int count = 1_000_000;
+        long started = System.nanoTime();
+        for (int id = 0; id < count; id++) {
+            memory.restore(new Belief(id, "map:" + (id % 5000), "has_door", "d" + id, 0.5,
+                    Provenance.FIRST_HAND, List.of((long) id), id, id, null, null));
+        }
+        long millis = (System.nanoTime() - started) / 1_000_000;
+
+        assertEquals(count, memory.size());
+        assertEquals("d0", memory.byId(0).orElseThrow().object());
+        assertEquals("d1024", memory.byId(1024).orElseThrow().object(), "across the first growth");
+        assertEquals("d" + (count - 1), memory.byId(count - 1).orElseThrow().object());
+        assertTrue(memory.byId(count).isEmpty());
+        assertEquals(count, memory.all().size());
+        assertTrue(millis < 10_000, "took " + millis + "ms");
+    }
+
+    /** Revised after growing, a belief is revised where it is, and read back as revised. */
+    @Test
+    void aRevisionLandsAfterTheListHasGrown() {
+        memory.assertTriple("self", "level", "1", 1, 1, Provenance.FIRST_HAND);
+        for (int i = 0; i < 3000; i++) {
+            memory.assertTriple("map:" + i, "has_door", "east00", i, i, Provenance.FIRST_HAND);
+        }
+        memory.assertTriple("self", "level", "2", 2, 4000, Provenance.FIRST_HAND);
+
+        assertFalse(memory.byId(0).orElseThrow().isLive(), "level 1 gave way");
+        assertEquals(List.of("2"), memory.about("self").stream().map(Belief::object).toList());
+    }
+
+    /** Read from other threads while the agent writes, nothing is ever missing or thrown. */
+    @Test
+    void readersNeverSeeAHoleWhileTheWriterWrites() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Throwable> failed = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread reader = new Thread(() -> {
+            try {
+                while (!done.get()) {
+                    for (Belief belief : memory.all()) {
+                        if (belief == null) {
+                            throw new AssertionError("a hole in the snapshot");
+                        }
+                    }
+                    memory.liveBeliefs();
+                    memory.about("self");
+                }
+            } catch (Throwable t) {
+                failed.set(t);
+            }
+        });
+        reader.start();
+        for (int i = 0; i < 50_000; i++) {
+            memory.assertTriple("map:" + (i % 700), "has_door", "d" + i, i, i, Provenance.FIRST_HAND);
+            memory.assertTriple("self", "hp", String.valueOf(i), i, i, Provenance.FIRST_HAND);
+        }
+        done.set(true);
+        reader.join();
+        if (failed.get() != null) {
+            throw new AssertionError(failed.get());
+        }
+    }
 }
