@@ -1560,6 +1560,64 @@ class ReflexPolicyTest {
         assertEquals("get what the ride costs from npc:2012000", decision.goal());
     }
 
+    /**
+     * Back in the hall after going to and fro between it and Orbis, it still goes for the
+     * ticket: the way on from the hall is the usher's ride, not the door back. Dropping where
+     * it was going on every crossing left Agent2 walking between Orbis and the station, and
+     * wandering Orbis in between, for hours.
+     */
+    @Test
+    void goesOnForTheTicketAfterCrossingToAndFroWithOrbis() {
+        orbisStationAndBeyond();
+        mind.infer(KnownWorld.portalRef(200000000, "top00"), "leads_to", KnownWorld.mapRef(ORBIS_STATION), 6);
+        mind.infer(KnownWorld.portalRef(ORBIS_STATION, "west00"), "leads_to", "map:200000000", 6);
+        ReflexPolicy policy = new ReflexPolicy(new Random(1), Disposition.FORAGER);
+        long tick = 10;
+        for (int crossing = 0; crossing < 5; crossing++) {
+            boolean intoTheHall = crossing % 2 == 0;
+            world.update(new Observation.MapEntered(tick, intoTheHall ? 200000000 : ORBIS_STATION, 0));
+            world.update(new Observation.StatsChanged(tick, Map.of("LEVEL", 101, "JOB", 420)));
+            policy.decide(mind, world, tick++);
+        }
+        world.update(new Observation.MapEntered(tick, ORBIS_STATION, 0));
+        world.update(new Observation.StatsChanged(tick, Map.of("LEVEL", 101, "JOB", 420)));
+        world.update(new Observation.NpcAppeared(tick, 7001, 2012000, new Point(100, 0)));
+        world.update(new Observation.NpcAppeared(tick, 7002, 2012006, new Point(-100, 0)));
+        Policy.Decision decision = policy.decide(mind, world, tick++);
+        assertTrue(policy.bouncing(), "it has been going to and fro");
+
+        decision = policy.decide(mind, world, tick);
+
+        assertEquals("get what the ride costs from npc:2012000", decision.goal());
+    }
+
+    /**
+     * And in Orbis after going to and fro, the door back up to the station is still the way to
+     * the ticket: struck off as the way back, it left nothing but wandering.
+     */
+    @Test
+    void takesTheDoorBackToTheStationForTheTicketAfterCrossingToAndFro() {
+        orbisStationAndBeyond();
+        mind.infer(KnownWorld.portalRef(200000000, "top00"), "leads_to", KnownWorld.mapRef(ORBIS_STATION), 6);
+        mind.infer(KnownWorld.portalRef(ORBIS_STATION, "west00"), "leads_to", "map:200000000", 6);
+        ReflexPolicy policy = new ReflexPolicy(new Random(1), Disposition.FORAGER);
+        long tick = 10;
+        for (int crossing = 0; crossing < 4; crossing++) {
+            world.update(new Observation.MapEntered(tick, crossing % 2 == 0 ? ORBIS_STATION : 200000000, 0));
+            world.update(new Observation.StatsChanged(tick, Map.of("LEVEL", 101, "JOB", 420)));
+            policy.decide(mind, world, tick++);
+        }
+        assertTrue(policy.bouncing(), "it has been going to and fro");
+        world.movedTo(Navigator.settleFrom(200000000, new Point(3000, -1180)).orElseThrow());
+
+        List<String> goals = new ArrayList<>();
+        for (int step = 0; step < 5; step++) {
+            goals.add(policy.decide(mind, world, tick++).goal());
+        }
+
+        assertTrue(goals.stream().anyMatch(goal -> goal.contains("top00")), goals.toString());
+    }
+
     /** On the platform without one, back to the hall for it rather than asking Rini. */
     @Test
     void goesBackToTheHallForTheTicket() {

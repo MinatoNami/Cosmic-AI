@@ -691,9 +691,17 @@ public class ReflexPolicy implements Policy {
                 recentMaps.removeFirst();
             }
             if (bouncing()) {
-                // Whatever was drawing it back and forth is not getting it anywhere.
-                destination = null;
-                destinationFromModel = false;
+                // Whatever was drawing it back and forth is not getting it anywhere - unless the
+                // way on from here does not go back. Orbis Station's only door leads back into
+                // Orbis, and the way on is the usher's ride, the ticket from the booth first:
+                // dropping the destination there left the door back as the only thing to do,
+                // and Agent2, a Bandit at 101 owed its third job across the sea, crossed between
+                // Orbis and the station and wandered Orbis for hours, never once asking for a
+                // ticket.
+                if (destination == null || wayOnGoesBack(mind, KnownWorld.mapRef(world.mapId()), destination)) {
+                    destination = null;
+                    destinationFromModel = false;
+                }
                 bouncedFor++;
             } else {
                 bouncedFor = 0;
@@ -2001,8 +2009,14 @@ public class ReflexPolicy implements Policy {
         if (!bouncing() || cameFrom == null) {
             return portals;
         }
+        // Unless the door back is the way to where it is going, and going on from there does not
+        // send it straight back: Orbis Station's ticket booth and the usher's ride are back
+        // through Orbis' top door, and with that door struck off a Bandit owed its third job
+        // across the sea wandered Orbis for twenty minutes at a time.
+        String here = KnownWorld.mapRef(mapId);
+        boolean backIsOnward = doorBackIsTheWayOn(known, here, cameFrom);
         List<WorldModel.PortalTarget> onward = portals.stream()
-                .filter(door -> !known.destinationOf(KnownWorld.portalRef(mapId, door.name()))
+                .filter(door -> backIsOnward || !known.destinationOf(KnownWorld.portalRef(mapId, door.name()))
                         .map(cameFrom::equals).orElse(false))
                 .toList();
         // Only if one of the others goes anywhere. A dead door counted as a way on: the Hall
@@ -2014,6 +2028,50 @@ public class ReflexPolicy implements Policy {
                 .destinationOf(KnownWorld.portalRef(mapId, door.name()))
                 .map(to -> KnownWorld.NOWHERE.equals(to) || killingGrounds.contains(to)).orElse(false));
         return anyLeadsOn ? onward : portals;
+    }
+
+    /**
+     * Whether the first step from here towards somewhere is the door back to where it just
+     * came from, or there is no way there from here at all. A ride, or waiting to be carried,
+     * is never the way back.
+     */
+    private boolean wayOnGoesBack(Mind mind, String here, String to) {
+        return cameFrom != null && wayOnLeadsInto(knownWorld(mind), here, to, cameFrom);
+    }
+
+    /**
+     * Whether the first step from one map towards somewhere is a door into {@code into}, or
+     * there is no way there at all.
+     */
+    private static boolean wayOnLeadsInto(KnownWorld known, String from, String to, String into) {
+        KnownWorld.Hop hop = known.reachableFrom(from, Set.of()).get(to);
+        if (hop == null || hop.firstDoor() == null) {
+            return true;
+        }
+        if (KnownWorld.isRide(hop.firstDoor()) || KnownWorld.isCarried(hop.firstDoor())) {
+            return false;
+        }
+        return known.exitTo(from, hop.firstDoor()).map(into::equals).orElse(true);
+    }
+
+    /**
+     * Whether the door back to where it came from is nonetheless the way on: the first door
+     * towards where it is going, or to where the ticket for the way is sold, with the way on
+     * from over there not leading straight back here.
+     */
+    private boolean doorBackIsTheWayOn(KnownWorld known, String here, String doorTo) {
+        if (fareMap != null && fareMap.equals(doorTo)) {
+            return true;        // the ticket is sold through there; it buys it on arrival
+        }
+        if (destination == null || destination.equals(here)) {
+            return false;
+        }
+        Optional<String> firstDoor = Optional.ofNullable(known.reachableFrom(here, Set.of()).get(destination))
+                .map(KnownWorld.Hop::firstDoor);
+        if (firstDoor.isEmpty() || !firstDoor.flatMap(door -> known.exitTo(here, door)).map(doorTo::equals).orElse(false)) {
+            return false;
+        }
+        return doorTo.equals(destination) || !wayOnLeadsInto(known, doorTo, destination, here);
     }
 
     /** The last few maps entered, to notice going back and forth. */
