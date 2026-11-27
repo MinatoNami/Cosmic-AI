@@ -3321,7 +3321,15 @@ public class ReflexPolicy implements Policy {
             // being the one who might give the calling. The Thief's statue sends people to
             // Kerning City, where Alex stands; the server has no script for him, and Agent2
             // greeted him five hundred and sixty times in an hour as its errand, at level 8.
-            for (String instructorsRoom : whereCallingsAreGiven(mind)) {
+            // Not before the calling can be taken, though: a generation born knowing every
+            // instructor by hearsay has heard none of them itself, and at level 1 all four agents
+            // set off for the instructors' rooms, two thirds of every decision spent walking and
+            // not one level between them in ten minutes.
+            for (Map.Entry<String, String> given : whereCallingsAreGiven(mind).entrySet()) {
+                String instructorsRoom = given.getKey();
+                if (world.level() < firstJobLevel(given.getValue())) {
+                    continue;
+                }
                 for (Belief there : mind.semantic().liveBeliefs()) {
                     if (!there.predicate().equals("present_in") || !there.object().equals(instructorsRoom)
                             || !there.subject().startsWith("npc:") || heard.contains(there.subject())
@@ -3549,23 +3557,28 @@ public class ReflexPolicy implements Policy {
     }
 
     /** Where somebody offering a calling that suits it takes people. */
-    private Set<String> whereCallingsAreGiven(Mind mind) {
-        Set<String> guides = new HashSet<>();
+    private Map<String, String> whereCallingsAreGiven(Mind mind) {
+        Map<String, String> guides = new HashMap<>();
         for (Belief belief : mind.semantic().liveBeliefs()) {
             if (belief.predicate().equals("offers_calling")
                     && disposition.callingsThatSuit().contains(belief.object())) {
-                guides.add(belief.subject());
+                guides.put(belief.subject(), belief.object());
             }
         }
-        Set<String> rooms = new HashSet<>();
+        Map<String, String> rooms = new HashMap<>();
         for (Belief belief : mind.semantic().liveBeliefs()) {
-            if (guides.contains(belief.subject())
+            if (guides.containsKey(belief.subject())
                     && (belief.predicate().equals("takes_you_to") || belief.predicate().equals("sends_you_to"))
                     && belief.object().startsWith("map:")) {
-                rooms.add(belief.object());
+                rooms.putIfAbsent(belief.object(), guides.get(belief.subject()));
             }
         }
         return rooms;
+    }
+
+    /** The level a beginner can take a calling at: eight for a Magician, ten for the rest. */
+    static int firstJobLevel(String calling) {
+        return "magician".equalsIgnoreCase(calling) ? 8 : 10;
     }
 
     /**

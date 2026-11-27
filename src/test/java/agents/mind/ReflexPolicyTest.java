@@ -2393,8 +2393,12 @@ class ReflexPolicyTest {
      * might be the one who gives the calling - so Alex, standing there unheard, is gone to.
      */
     private Intent aBeginnerFromTheThiefsStatueMeetsAlex(boolean knownSilent) {
+        return aBeginnerAtLevelFromTheThiefsStatueMeetsAlex(10, knownSilent, new ReflexPolicy(new Random(1), Disposition.FORAGER));
+    }
+
+    private Intent aBeginnerAtLevelFromTheThiefsStatueMeetsAlex(int level, boolean knownSilent, ReflexPolicy policy) {
         world.update(new Observation.MapEntered(1, 103000000, 0));
-        world.update(new Observation.StatsChanged(1, Map.of("LEVEL", 8, "JOB", 0)));
+        world.update(new Observation.StatsChanged(1, Map.of("LEVEL", level, "JOB", 0)));
         mind.take(new Observation.MapEntered(1, 103000000, 0));
         mind.saw("npc:9201126", "offers_calling", "thief", 1);
         mind.hear("npc:9201126", "sends_you_to", "map:103000000", 1);
@@ -2403,7 +2407,22 @@ class ReflexPolicyTest {
             mind.saw("npc:1052000", "does_not_answer", "true", 1);
         }
         world.update(new Observation.NpcAppeared(2, 7001, 1052000, new Point(20, 0)));
-        return new ReflexPolicy(new Random(1), Disposition.FORAGER).decide(mind, world, 2).intent();
+        return policy.decide(mind, world, 2).intent();
+    }
+
+    /**
+     * Not before the calling can be taken: a new generation knows every instructor by hearsay
+     * and has heard none of them itself, and at level 1 all four agents walked off to the
+     * instructors' rooms instead of hunting.
+     */
+    @Test
+    void noCallingErrandBeforeTheLevelItCanBeTakenAt() {
+        ReflexPolicy policy = new ReflexPolicy(new Random(1), Disposition.FORAGER);
+        aBeginnerAtLevelFromTheThiefsStatueMeetsAlex(5, false, policy);
+
+        assertFalse(policy.jobAdvancementPending(), "a Thief's calling waits for level 10");
+        assertEquals(8, ReflexPolicy.firstJobLevel("magician"));
+        assertEquals(10, ReflexPolicy.firstJobLevel("thief"));
     }
 
     private static boolean towardsAlex(Intent intent) {
